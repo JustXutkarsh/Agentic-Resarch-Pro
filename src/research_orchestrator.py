@@ -395,7 +395,7 @@ class ResearchOrchestrator:
         # -------------------------------------------------------------
         # Phase C: Report Synthesis (Writer Agent)
         # -------------------------------------------------------------
-        report_step("SYNTHESIZER", 0.70, "Synthesizing IEEE-grade research paper from retrieved articles...")
+        report_step("SYNTHESIZER", 0.70, "Synthesizing publication-grade research paper from retrieved articles...")
         evidence_for_summary = []
         for r in state.retrieved_chunks:
             meta = r.get("metadata") or {}

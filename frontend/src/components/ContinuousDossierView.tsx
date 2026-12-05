@@ -97,12 +97,12 @@ export const ContinuousDossierView: React.FC<ContinuousDossierViewProps> = ({
             className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-research-blue hover:bg-research-deepBlue text-white font-mono text-xs font-semibold shadow-sm transition-all hover:shadow-md min-h-[44px]"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Download IEEE PDF</span>
+            <span>Download PDF</span>
           </a>
         </div>
       </div>
 
-      {/* IEEE-Style Paper Header & Section Index */}
+      {/* Research Paper Header & Section Index */}
       <article className="p-5 sm:p-9 md:p-12 rounded-2xl bg-research-paper border border-research-border shadow-card space-y-6 min-w-0">
         <header className="space-y-4 pb-6 border-b border-research-border">
           <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-research-blue font-semibold">
@@ -144,7 +144,7 @@ export const ContinuousDossierView: React.FC<ContinuousDossierViewProps> = ({
           )}
         </header>
 
-        {/* Full Publication-Grade IEEE Markdown Body */}
+        {/* Full Publication-Grade Research Paper Markdown Body */}
         <div className="dossier-markdown break-words min-w-0 overflow-x-auto">
           {cleanedReport ? (
             <ReactMarkdown

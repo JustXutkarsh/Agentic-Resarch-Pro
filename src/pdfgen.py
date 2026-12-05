@@ -1,7 +1,7 @@
 """
-IEEE-Style Research Paper & Investigative Dossier PDF Generator for Agentic Research.
-Built using ReportLab with DejaVu Unicode fonts, crisp academic typography,
-Markdown table support, numbered IEEE references, and clean running headers/footers:
+Academic Research Paper PDF Generator for Agentic Research.
+Built using ReportLab with DejaVu Unicode fonts, crisp publication typography,
+Markdown table support, numbered references, and clean running headers/footers:
 - Permanent Running Footer: 'Built by - Utkarsh Pandey | Page X of Y'
 """
 
@@ -175,7 +175,7 @@ def _format_markdown_for_reportlab(text: str, mono_font: str = "DejaVuSansMono")
 
 class NumberedCanvas(canvas.Canvas):
     """
-    Two-pass canvas rendering an IEEE-style running header and footer with total page count.
+    Two-pass canvas rendering a publication-style running header and footer with total page count.
     """
 
     def __init__(self, *args, paper_title: str = "Research Monograph", **kwargs):
@@ -201,7 +201,7 @@ class NumberedCanvas(canvas.Canvas):
         self.setFont(font_regular, 8)
         self.setFillColor(colors.HexColor("#64748b"))
 
-        # Clean IEEE running header on pages 2+
+        # Clean running header on pages 2+
         if self._pageNumber > 1:
             self.setStrokeColor(colors.HexColor("#e2e8f0"))
             self.setLineWidth(0.6)
@@ -317,7 +317,7 @@ def _extract_domain(url: str) -> str:
 
 def generate_research_pdf(result: Any, output_path: str = "research_report.pdf") -> str:
     """
-    Generate an IEEE-caliber research paper PDF strictly focused on `result.topic`
+    Generate a publication-grade research paper PDF strictly focused on `result.topic`
     and the retrieved internet articles/literature, without internal pipeline jargon.
     """
     font_regular, font_bold, font_italic, font_mono = register_unicode_fonts()
@@ -462,7 +462,7 @@ def generate_research_pdf(result: Any, output_path: str = "research_report.pdf")
 
     story = []
 
-    # 1. Clean IEEE Paper Header (strictly subject-focused)
+    # 1. Clean Paper Header (strictly subject-focused)
     story.append(Paragraph(_escape(result.topic), title_style))
     story.append(Paragraph("Comprehensive News, Industry & Literature Synthesis", subtitle_style))
 
@@ -548,7 +548,7 @@ def generate_research_pdf(result: Any, output_path: str = "research_report.pdf")
             i += 1
             continue
 
-        # Numbered IEEE reference or ordered list item
+        # Numbered reference or ordered list item
         num_match = re.match(r"^(\[\d+\]|\d+\.)\s+(.+)$", line)
         if num_match:
             prefix = _escape(num_match.group(1))
@@ -564,7 +564,7 @@ def generate_research_pdf(result: Any, output_path: str = "research_report.pdf")
         story.append(Paragraph(formatted, body_style))
         i += 1
 
-    # 3. Ensure complete IEEE Numbered References appendix if sources exist and weren't listed in full
+    # 3. Ensure complete Numbered References appendix if sources exist and weren't listed in full
     if sources_list and not has_references_section:
         story.append(Spacer(1, 8))
         story.append(Paragraph("<b>References</b>", h1_style))

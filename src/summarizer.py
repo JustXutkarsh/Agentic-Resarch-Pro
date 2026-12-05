@@ -1,7 +1,7 @@
 """
 Research Report Synthesis Writer for Agentic Research PRO.
-Synthesizes retrieved web articles, news reports, and academic papers into an
-IEEE-caliber publication monograph with inline numbered citations [1], [2],
+Synthesizes retrieved web articles, news reports, and academic papers into a
+publication-grade research paper with inline numbered citations [1], [2],
 strict topical fidelity, and zero internal system/verification jargon.
 """
 
@@ -23,8 +23,8 @@ def _extract_domain(url: str) -> str:
         return ""
 
 
-def _build_ieee_reference_block(sources: Optional[List[Dict[str, Any]]], limit: int = 20) -> str:
-    """Format discovered internet articles and papers into numbered IEEE reference entries."""
+def _build_reference_block(sources: Optional[List[Dict[str, Any]]], limit: int = 20) -> str:
+    """Format discovered internet articles and papers into numbered reference entries."""
     if not sources:
         return "No external source metadata provided."
 
@@ -46,7 +46,7 @@ def _build_ieee_reference_block(sources: Optional[List[Dict[str, Any]]], limit: 
 
 
 class Summarizer:
-    """Synthesizes IEEE-grade research papers from retrieved internet articles and studies."""
+    """Synthesizes publication-grade research papers from retrieved internet articles and studies."""
 
     def __init__(
         self,
@@ -81,7 +81,7 @@ class Summarizer:
         sources: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """
-        Generate an IEEE-grade research monograph synthesizing detailed articles,
+        Generate a publication-grade research paper synthesizing detailed articles,
         news reports, and empirical studies strictly about `topic`.
         """
         if not documents:
@@ -120,29 +120,29 @@ class Summarizer:
                 f"ANALYTICAL DIMENSIONS: {', '.join(plan.research_dimensions)}\n"
             )
 
-        references_block = _build_ieee_reference_block(sources, limit=20)
+        references_block = _build_reference_block(sources, limit=20)
 
         shared_rules = f"""
-STRICT AUTHORING STANDARDS (IEEE TRANSACTIONS & INVESTIGATIVE JOURNALISM STYLE):
+STRICT AUTHORING STANDARDS (PEER-REVIEWED RESEARCH PAPER & INVESTIGATIVE JOURNALISM STYLE):
 1. SUBJECT PURITY — ZERO SYSTEM/META JARGON:
    - Write EXCLUSIVELY about '{topic}'.
    - NEVER mention internal AI pipelines, vector stores, chunks, embeddings, NLI, confidence heuristics, source tiers, claim verification matrices, evidence passage IDs ([EVP-XX]), or how many queries/sources were processed.
    - NEVER write phrases like "This report analyzed...", "Empirical evidence identified alongside notable perspective divergence", "Heuristic grounded in institutional source authority", or "Information gaps in our retrieval".
 2. REAL NEWS ARTICLES & LITERATURE SYNTHESIS:
    - Ground every paragraph in concrete facts, named organizations, dates, numbers, benchmarks, policies, and findings reported in the provided internet articles and papers.
-   - Cite sources inline using IEEE bracketed numbering matching the Reference list (e.g., "...as reported by Reuters in 2026 [2]", "...demonstrated in recent benchmarks [1], [4]").
-3. FORMAL IEEE ACADEMIC STYLE:
+   - Cite sources inline using bracketed numbering matching the Reference list (e.g., "...as reported by Reuters in 2026 [2]", "...demonstrated in recent benchmarks [1], [4]").
+3. FORMAL ACADEMIC PAPER STYLE:
    - Maintain crisp, authoritative, publication-grade prose with Roman-numeral section headings (## I., ## II., etc.), comparative Markdown tables where quantitative/structural comparisons exist, and zero fluff or filler.
 """
 
         if "DEEP" in d_upper:
             prompt = f"""
-You are a senior IEEE fellow and investigative domain researcher authoring a comprehensive, publication-grade research paper on '{topic}'.
+You are a senior academic fellow and investigative domain researcher authoring a comprehensive, publication-grade research paper on '{topic}'.
 
 TOPIC: {topic}
 {plan_context}
 
-NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline IEEE citations):
+NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline citations):
 {references_block}
 
 COLLECTED ARTICLE & PAPER CONTENT:
@@ -150,7 +150,7 @@ COLLECTED ARTICLE & PAPER CONTENT:
 
 {shared_rules}
 
-Follow this exact IEEE monograph structure:
+Follow this exact research paper structure:
 
 # {topic}
 
@@ -161,7 +161,7 @@ Follow this exact IEEE monograph structure:
 <Detailed background, real-world context, and why '{topic}' is currently pivotal across technical, economic, or societal dimensions. Cite foundational sources inline [1], [2].>
 
 ## II. Current Landscape & Recent News Synthesis
-<Comprehensive synthesis of recent news coverage, announcements, policy shifts, market reports, and published studies found in the collected articles. Include exact dates, figures, named entities, and inline IEEE citations [1]–[N].>
+<Comprehensive synthesis of recent news coverage, announcements, policy shifts, market reports, and published studies found in the collected articles. Include exact dates, figures, named entities, and inline citations [1]–[N].>
 
 ## III. Comparative Technical & Structural Analysis
 <Deep analytical examination across the core dimensions of '{topic}'. Include at least one clean Markdown comparison table summarizing key metrics, approaches, organizations, or trade-offs supported by the articles.>
@@ -176,16 +176,16 @@ Follow this exact IEEE monograph structure:
 <Decisive, balanced synthesis directly answering the core question.>
 
 ## References
-<Complete IEEE-style numbered reference list [1] through [N] matching the inline citations, formatted as: [1] "Article Title," Publisher/Domain, Date (if known). Available: URL>
+<Complete numbered reference list [1] through [N] matching the inline citations, formatted as: [1] "Article Title," Publisher/Domain, Date (if known). Available: URL>
 """
         elif "QUICK" in d_upper:
             prompt = f"""
-You are an IEEE technical analyst authoring a focused, publication-grade research brief on '{topic}'.
+You are a senior technical analyst authoring a focused, publication-grade research brief on '{topic}'.
 
 TOPIC: {topic}
 {plan_context}
 
-NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline IEEE citations):
+NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline citations):
 {references_block}
 
 COLLECTED ARTICLE & PAPER CONTENT:
@@ -193,7 +193,7 @@ COLLECTED ARTICLE & PAPER CONTENT:
 
 {shared_rules}
 
-Follow this crisp IEEE brief structure:
+Follow this crisp research brief structure:
 
 # {topic}
 
@@ -201,7 +201,7 @@ Follow this crisp IEEE brief structure:
 <120-160 word concise executive abstract summarizing the current reality, key news developments, and primary conclusion.>
 
 ## I. Key Findings from Recent Reports & Articles
-<Detailed bullet points and analytical prose highlighting concrete news events, figures, dates, and studies with inline IEEE citations [1], [2].>
+<Detailed bullet points and analytical prose highlighting concrete news events, figures, dates, and studies with inline citations [1], [2].>
 
 ## II. Comparative Analysis & Outlook
 <Analytical examination of major drivers, constraints, and near-term outlook with a Markdown table if quantitative comparisons apply.>
@@ -210,16 +210,16 @@ Follow this crisp IEEE brief structure:
 <Clear, direct answer to '{topic}'.>
 
 ## References
-<Clean IEEE numbered reference list [1]–[N] with titles, domains, dates (if known), and URLs.>
+<Clean numbered reference list [1]–[N] with titles, domains, dates (if known), and URLs.>
 """
         else:  # STANDARD
             prompt = f"""
-You are a senior IEEE analyst and investigative researcher authoring a thorough, publication-grade research paper on '{topic}'.
+You are a senior domain analyst and investigative researcher authoring a thorough, publication-grade research paper on '{topic}'.
 
 TOPIC: {topic}
 {plan_context}
 
-NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline IEEE citations):
+NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline citations):
 {references_block}
 
 COLLECTED ARTICLE & PAPER CONTENT:
@@ -227,7 +227,7 @@ COLLECTED ARTICLE & PAPER CONTENT:
 
 {shared_rules}
 
-Follow this IEEE research paper structure:
+Follow this academic research paper structure:
 
 # {topic}
 
@@ -250,7 +250,7 @@ Follow this IEEE research paper structure:
 <Definitive, evidence-grounded conclusion answering '{topic}'.>
 
 ## References
-<Complete IEEE numbered reference list [1]–[N] formatted as: [1] "Article Title," Publisher/Domain, Date (if known). Available: URL>
+<Complete numbered reference list [1]–[N] formatted as: [1] "Article Title," Publisher/Domain, Date (if known). Available: URL>
 """
 
         try:
@@ -260,9 +260,9 @@ Follow this IEEE research paper structure:
                     {
                         "role": "system",
                         "content": (
-                            "You are an IEEE Transactions fellow and investigative journalist. "
+                            "You are a senior academic researcher and investigative journalist. "
                             "Write deeply detailed, publication-grade research papers grounded strictly in the provided articles and news sources, "
-                            "with IEEE [N] inline citations and zero meta-commentary about AI pipelines, heuristics, or retrieval systems."
+                            "with numbered [N] inline citations and zero meta-commentary about AI pipelines, heuristics, or retrieval systems."
                         ),
                     },
                     {"role": "user", "content": prompt},
