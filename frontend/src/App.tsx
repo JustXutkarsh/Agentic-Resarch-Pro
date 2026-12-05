@@ -11,6 +11,7 @@ import { getApiUrl, API_BASE_URL, isLocalEnvironment } from './config/api';
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<'home' | 'live' | 'dossier'>('home');
   const [topic, setTopic] = useState('');
+  const [draftTopic, setDraftTopic] = useState('');
   const [depth, setDepth] = useState<ResearchDepth>('STANDARD');
   const [startedAt, setStartedAt] = useState<string>('');
   const [events, setEvents] = useState<ProgressEvent[]>([]);
@@ -66,14 +67,14 @@ export const App: React.FC = () => {
         });
 
         if (isLocalEnvironment) {
-          throw new Error('Failed to connect to local backend server. Please verify that the FastAPI backend is running (python server.py on port 8000).');
+          throw new Error(
+            'Failed to connect to local backend server. Please verify that the FastAPI backend is running (python server.py on port 8000).'
+          );
         }
 
-        // Diagnostic probe: Differentiate Category B (Backend unreachable) vs Category C (CORS failure)
         let isCorsFailure = false;
         try {
           const probeUrl = getApiUrl('/health');
-          // 'no-cors' mode succeeds if the server is alive and reachable over HTTP even if CORS headers were blocked
           await fetch(probeUrl, { method: 'GET', mode: 'no-cors', signal: AbortSignal.timeout(3500) });
           isCorsFailure = true;
         } catch {
@@ -81,19 +82,16 @@ export const App: React.FC = () => {
         }
 
         if (isCorsFailure) {
-          // Category C: CORS failure
           throw new Error(
             `CORS connection error: The Render backend at ${API_BASE_URL} is online, but did not permit requests from origin "${window.location.origin}". Ensure CORS_ALLOW_ORIGINS on Render includes "${window.location.origin}".`
           );
         } else {
-          // Category B: Backend unreachable
           throw new Error(
             `Backend unreachable at ${API_BASE_URL}. The Render service may be sleeping (Render free-tier cold starts take ~45s) or offline. Please wait a moment and try again.`
           );
         }
       }
 
-      // Category D: /api/research returned non-2xx
       if (!response.ok) {
         let errMessage = `Server error (${response.status} ${response.statusText || 'Error'})`;
         try {
@@ -103,17 +101,14 @@ export const App: React.FC = () => {
           // Response body was not JSON
         }
 
-        console.error('[API Response Error]', {
-          endpoint: researchEndpoint,
-          status: response.status,
-          statusText: response.statusText,
-          message: errMessage,
-        });
-
         if (response.status === 405) {
-          throw new Error('API endpoint returned 405 Method Not Allowed. The request was routed to a static host rather than the Render FastAPI backend.');
+          throw new Error(
+            'API endpoint returned 405 Method Not Allowed. The request was routed to a static host rather than the Render FastAPI backend.'
+          );
         } else if (response.status === 502 || response.status === 503) {
-          throw new Error(`Backend service is temporarily unavailable (HTTP ${response.status}). Render may still be booting the container.`);
+          throw new Error(
+            `Backend service is temporarily unavailable (HTTP ${response.status}). Render may still be booting the container.`
+          );
         } else if (response.status === 504) {
           throw new Error('Backend request timed out (HTTP 504). Please try again.');
         }
@@ -123,11 +118,11 @@ export const App: React.FC = () => {
       const initData = await response.json();
       setStartedAt(initData.started_at);
 
-      // Connect to Server-Sent Events (SSE) Stream
       const sseUrl = getApiUrl(initData.stream_url);
       console.info('[Connecting SSE Stream]', { sseUrl });
 
       let receivedEventCount = 0;
+      let streamCompleted = false;
       const eventSource = new EventSource(sseUrl);
 
       eventSource.addEventListener('progress', (e: MessageEvent) => {
@@ -135,7 +130,6 @@ export const App: React.FC = () => {
         try {
           const eventData: ProgressEvent = JSON.parse(e.data);
           setEvents((prev) => {
-            // Deduplicate consecutive identical messages
             if (prev.length > 0 && prev[prev.length - 1].friendly_message === eventData.friendly_message) {
               const copy = [...prev];
               copy[copy.length - 1] = eventData;
@@ -150,6 +144,7 @@ export const App: React.FC = () => {
 
       eventSource.addEventListener('complete', (e: MessageEvent) => {
         receivedEventCount++;
+        streamCompleted = true;
         try {
           const eventData: ProgressEvent = JSON.parse(e.data);
           setIsComplete(true);
@@ -157,23 +152,20 @@ export const App: React.FC = () => {
             setResult(eventData.result);
           }
           eventSource.close();
-          // Seamless transition into the continuous publication dossier
           setTimeout(() => {
             setScreen('dossier');
-          }, 1400);
+          }, 1600);
         } catch (err) {
           console.error('[SSE Complete Parse Error]', err);
         }
       });
 
-      // Handle stream errors (Category E: transport disconnect vs Category F: backend application error)
       eventSource.addEventListener('error', (e: any) => {
-        // Category F: Check if backend delivered an explicit application error payload
         if (e.data) {
           try {
             const errPayload = JSON.parse(e.data);
-            const appError = errPayload.friendly_message || errPayload.error || 'Research interrupted by backend.';
-            console.error('[Backend Application Error]', { sseUrl, error: appError });
+            const appError =
+              errPayload.friendly_message || errPayload.error || 'Research interrupted by backend.';
             setError(appError);
             eventSource.close();
             return;
@@ -182,17 +174,11 @@ export const App: React.FC = () => {
           }
         }
 
-        // Category E: SSE connection or transport failure
-        console.error('[SSE Connection Error]', {
-          sseUrl,
-          readyState: eventSource.readyState,
-          receivedEvents: receivedEventCount,
-          eventType: e.type,
-        });
-
-        if (!isComplete) {
+        if (!streamCompleted) {
           if (receivedEventCount === 0) {
-            setError('Real-time SSE research stream failed to connect. Check backend stream availability and CORS.');
+            setError(
+              'Real-time SSE research stream failed to connect. Check backend stream availability and CORS.'
+            );
           } else {
             setError('Live research stream disconnected during execution.');
           }
@@ -208,6 +194,7 @@ export const App: React.FC = () => {
   const handleNewInvestigation = () => {
     setScreen('home');
     setTopic('');
+    setDraftTopic('');
     setEvents([]);
     setIsComplete(false);
     setError(null);
@@ -215,34 +202,40 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen min-h-dvh flex flex-col justify-between bg-research-bg text-research-primary font-sans overflow-x-hidden">
+    <div className="min-h-screen min-h-dvh flex flex-col justify-between bg-research-bg text-research-primary font-sans overflow-x-hidden agentic-backdrop">
       {/* Top Compact Navigation Bar */}
-      <header className="sticky top-0 z-40 w-full bg-research-bg/90 backdrop-blur-md border-b border-research-border">
+      <header className="sticky top-0 z-40 w-full bg-research-bg/85 backdrop-blur-md border-b border-research-border">
         <div className="max-w-instrument mx-auto px-3 sm:px-6 h-14 flex items-center justify-between">
-          <div
+          <button
+            type="button"
             onClick={handleNewInvestigation}
-            className="flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none group min-h-[44px]"
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => e.key === 'Enter' && handleNewInvestigation()}
+            className="flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none group min-h-[44px] text-left"
             aria-label="Agentic Research Home"
           >
             <span className="font-sans text-xs xs:text-sm sm:text-base font-bold tracking-tight text-research-ink group-hover:text-research-blue transition-colors whitespace-nowrap">
               ✦ AGENTIC RESEARCH
             </span>
-            <span className="font-mono text-[9px] sm:text-[10px] uppercase font-bold text-research-blue bg-research-blue/10 px-1 sm:px-1.5 py-0.5 rounded whitespace-nowrap">
+            <span className="font-mono text-[9px] sm:text-[10px] uppercase font-bold text-research-blue bg-research-blue/10 px-1.5 py-0.5 rounded whitespace-nowrap">
               v2.0 PRO
             </span>
-          </div>
+          </button>
 
           <div className="flex items-center gap-2 sm:gap-3">
             <ThemeToggle />
             <div
-              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-research-paper border border-research-borderLight text-xs font-mono"
-              title="Autonomous Research Engine Ready"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-research-paper border border-research-borderLight text-xs font-mono"
+              title="7-Agent Research Squad Online"
             >
-              <span className="w-2 h-2 rounded-full bg-research-green shrink-0 animate-pulse" />
-              <span className="hidden sm:inline text-[11px] text-research-secondary font-medium">READY</span>
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  screen === 'live' && !isComplete && !error
+                    ? 'bg-research-blue animate-ping'
+                    : 'bg-research-green animate-pulse'
+                }`}
+              />
+              <span className="hidden sm:inline text-[11px] text-research-secondary font-medium">
+                {screen === 'live' && !isComplete && !error ? 'SQUAD ACTIVE' : '7 AGENTS READY'}
+              </span>
             </div>
             <div
               className="w-7 h-7 rounded-full bg-research-primary text-white dark:bg-research-paper dark:text-research-primary dark:border dark:border-research-border font-mono text-xs font-bold flex items-center justify-center shadow-sm shrink-0"
@@ -255,28 +248,34 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-instrument w-full mx-auto px-3 sm:px-6 py-6 sm:py-12 min-w-0">
+      <main className="flex-1 max-w-instrument w-full mx-auto px-3 sm:px-6 py-6 sm:py-10 min-w-0">
         {screen === 'home' && (
-          <div className="space-y-8 sm:space-y-12 min-w-0">
+          <div className="space-y-8 sm:space-y-10 min-w-0">
             {/* Hero Typography */}
             <div className="text-center max-w-2xl mx-auto space-y-3 min-w-0 px-1">
-              <div className="font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.2em] text-research-muted uppercase">
-                Autonomous Research Instrument
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-research-paper border border-research-border shadow-subtle font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.14em] text-research-blue uppercase">
+                <span className="w-1.5 h-1.5 rounded-full bg-research-blue animate-pulse" />
+                <span>Multi-Agent Autonomous Research Squad</span>
               </div>
               <h1 className="text-3xl sm:text-5xl md:text-6xl font-sans font-bold tracking-tight text-research-ink leading-[1.12] sm:leading-[1.08] break-words">
-                Research beyond{' '}
-                <span className="font-serif italic font-normal text-research-blue text-[1.12em] tracking-normal">
-                  the obvious.
+                Command one agent.{' '}
+                <span className="font-serif italic font-normal text-research-blue text-[1.08em] tracking-normal">
+                  Watch the squad relay.
                 </span>
               </h1>
               <p className="font-body text-xs sm:text-base text-research-secondary leading-relaxed pt-1 max-w-xl mx-auto break-words">
-                Semi-autonomous evidence retrieval, multi-angle dialectic debate, and continuous publication-grade dossiers.
+                Issue one research directive to Mission Commander — watch Scouts, Browser Operatives, Vector Archivists, Critics, and Verifiers pass the baton into a grounded dossier.
               </p>
             </div>
 
-            {/* Atmospheric Research Network Graphic */}
-            <div className="max-w-3xl mx-auto w-full min-w-0">
-              <AgenticHeroGraph isResearching={false} />
+            {/* Interactive Multi-Agent Story Topology */}
+            <div className="max-w-4xl mx-auto w-full min-w-0">
+              <AgenticHeroGraph
+                mode="preview"
+                isResearching={false}
+                draftTopic={draftTopic}
+                depth={depth}
+              />
             </div>
 
             {/* Research Command Surface (Composer) */}
@@ -284,6 +283,8 @@ export const App: React.FC = () => {
               <ResearchComposer
                 onStartResearch={handleStartResearch}
                 onOpenWhyDifferent={() => setIsWhyDifferentOpen(true)}
+                onDraftChange={setDraftTopic}
+                onDepthChange={setDepth}
               />
             </div>
           </div>
@@ -304,10 +305,11 @@ export const App: React.FC = () => {
             {isComplete && result && (
               <div className="text-center mt-6">
                 <button
+                  type="button"
                   onClick={() => setScreen('dossier')}
-                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-research-blue text-white font-sans text-xs font-bold hover:bg-research-deepBlue transition-colors shadow-md animate-bounce min-h-[44px]"
+                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-research-blue text-white font-sans text-xs font-bold hover:bg-research-deepBlue transition-colors shadow-md min-h-[44px]"
                 >
-                  View Final Research Dossier →
+                  Open Compiled Research Dossier →
                 </button>
               </div>
             )}
@@ -316,10 +318,11 @@ export const App: React.FC = () => {
             {error && (
               <div className="text-center mt-6">
                 <button
+                  type="button"
                   onClick={handleNewInvestigation}
                   className="w-full sm:w-auto px-6 py-3 rounded-xl bg-research-paper border border-research-border hover:bg-research-surface text-research-primary font-sans text-xs font-bold transition-colors shadow-subtle min-h-[44px]"
                 >
-                  ← Return to Investigation Composer
+                  ← Return to Command Center
                 </button>
               </div>
             )}
@@ -337,13 +340,13 @@ export const App: React.FC = () => {
       </main>
 
       {/* Permanent Examiner Attribution Footer on Every Screen */}
-      <footer className="w-full border-t border-research-border bg-research-bg py-5 safe-pb">
+      <footer className="w-full border-t border-research-border bg-research-bg/90 py-5 safe-pb">
         <div className="max-w-instrument mx-auto px-3 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-center sm:text-left text-xs min-w-0">
           <div className="font-mono font-semibold text-research-primary">
             Built by - <span className="font-bold">Utkarsh Pandey</span>
           </div>
           <div className="font-sans text-research-muted text-[11px]">
-            Agentic Research PRO • Autonomous Intelligence Laboratory
+            Agentic Research PRO • Autonomous Multi-Agent Intelligence Laboratory
           </div>
           <div className="font-mono text-research-muted text-[10px]">
             Academic & Defense Benchmark Standard

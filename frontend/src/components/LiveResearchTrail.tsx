@@ -1,11 +1,15 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertCircle, RefreshCw } from 'lucide-react';
-import type { ProgressEvent } from '../types/research';
+import confetti from 'canvas-confetti';
+import { AlertCircle, RefreshCw, ArrowRight, Eye, EyeOff } from 'lucide-react';
+import type { ProgressEvent, ResearchDepth } from '../types/research';
+import { resolveAgentForStep, type AgentId } from '../data/agents';
+import { AgentStoryStage } from './AgentStoryStage';
+import { AgenticHeroGraph } from './AgenticHeroGraph';
 
 interface LiveResearchTrailProps {
   topic: string;
-  depth: string;
+  depth: ResearchDepth;
   startedAt: string;
   events: ProgressEvent[];
   isComplete: boolean;
@@ -13,13 +17,13 @@ interface LiveResearchTrailProps {
 }
 
 const STAGES = [
-  { key: 'UNDERSTAND', label: 'Understand', match: ['INIT', 'PLANNER', 'UNDERSTAND'] },
-  { key: 'EXPLORE', label: 'Explore', match: ['QUERY', 'EXPLORE'] },
-  { key: 'SEARCH', label: 'Search', match: ['TAVILY', 'SEARCH', 'SCRAPE'] },
-  { key: 'EVIDENCE', label: 'Evidence', match: ['EMBED', 'CHROMA', 'EVAL', 'CHUNK'] },
-  { key: 'DEBATE', label: 'Debate', match: ['GAP', 'CONTRADICTION', 'DEBATE'] },
-  { key: 'VERIFY', label: 'Verify', match: ['CLAIM', 'VERIF', 'CONFIDENCE'] },
-  { key: 'DOSSIER', label: 'Dossier', match: ['SYNTHESIS', 'REPORT', 'COMPLETE'] },
+  { key: 'UNDERSTAND', label: 'Command', match: ['INIT'] },
+  { key: 'EXPLORE', label: 'Plan', match: ['PLANNER', 'PLAN', 'QUERY', 'EXPLORE'] },
+  { key: 'SEARCH', label: 'Scout', match: ['TAVILY', 'SEARCH', 'EVAL', 'ITERATION'] },
+  { key: 'EVIDENCE', label: 'Acquire', match: ['SCRAP', 'PLAYWRIGHT', 'ACQUISITION', 'EMBED', 'CHROMA', 'RETR'] },
+  { key: 'DEBATE', label: 'Critique', match: ['GAP', 'CONTRADICTION', 'CONTRA', 'DEBATE'] },
+  { key: 'VERIFY', label: 'Verify', match: ['CLAIM', 'VERIF'] },
+  { key: 'DOSSIER', label: 'Dossier', match: ['SYNTH', 'CONF', 'REPORT', 'COMPLETE'] },
 ];
 
 export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
@@ -31,20 +35,41 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
   error,
 }) => {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [showGraph, setShowGraph] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const celebratedRef = useRef(false);
+
+  // Celebrate dossier completion once (respecting reduced-motion preferences)
+  useEffect(() => {
+    if (!isComplete || celebratedRef.current) return;
+    celebratedRef.current = true;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!reduced) {
+      try {
+        confetti({
+          particleCount: 55,
+          spread: 65,
+          origin: { y: 0.65 },
+          colors: ['#315BFF', '#168463', '#8B5CF6', '#FBBF24'],
+        });
+      } catch {
+        // Confetti canvas optional
+      }
+    }
+  }, [isComplete]);
 
   // Live wall-clock elapsed timer
   useEffect(() => {
     if (isComplete || error || !startedAt) {
-      if (!startedAt) setElapsedSeconds(0);
       return;
     }
     const startTime = new Date(startedAt).getTime();
     if (isNaN(startTime)) {
-      setElapsedSeconds(0);
       return;
     }
-    
+
     const update = () => {
       const now = Date.now();
       const diff = Math.max(0, Math.floor((now - startTime) / 1000));
@@ -56,7 +81,9 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
     return () => clearInterval(interval);
   }, [startedAt, isComplete, error]);
 
-  // Auto-scroll to latest event as new nodes arrive
+  const displayedElapsedSeconds = startedAt ? elapsedSeconds : 0;
+
+  // Auto-scroll to latest event as new dispatches arrive
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -73,7 +100,7 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
   const latestEvent = events.length > 0 ? events[events.length - 1] : null;
 
   // Determine current active stage
-  const getCurrentStageIndex = () => {
+  const activeStageIndex = useMemo(() => {
     if (isComplete) return STAGES.length - 1;
     if (!latestEvent) return 0;
     const step = latestEvent.step_name.toUpperCase();
@@ -83,11 +110,21 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
       }
     }
     return 0;
-  };
+  }, [isComplete, latestEvent]);
 
-  const activeStageIndex = getCurrentStageIndex();
+  // Completed agent IDs for live React Flow graph
+  const completedAgentIds: AgentId[] = useMemo(() => {
+    const activeId = resolveAgentForStep(latestEvent?.step_name).id;
+    const seen = new Set<AgentId>();
+    events.forEach((ev) => {
+      const id = resolveAgentForStep(ev.step_name).id;
+      if (id !== activeId || isComplete) {
+        seen.add(id);
+      }
+    });
+    return Array.from(seen);
+  }, [events, latestEvent, isComplete]);
 
-  // Metrics from latest event
   const metrics = latestEvent?.metrics || {
     sources: 0,
     perspectives: depth === 'DEEP' ? 5 : 3,
@@ -96,26 +133,26 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
   };
 
   return (
-    <div className="w-full max-w-4xl mx-auto space-y-4 sm:space-y-6 min-w-0">
-      {/* Investigation Header */}
+    <div className="w-full max-w-5xl mx-auto space-y-4 sm:space-y-5 min-w-0">
+      {/* Investigation Command Header */}
       <div className="p-4 sm:p-6 rounded-2xl bg-research-paper border border-research-border shadow-subtle min-w-0">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2 mb-1.5 flex-wrap">
               <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-research-blue">
-                Investigating Topic
+                YOU COMMANDED
               </span>
               <span className="text-research-border">•</span>
               <span className="font-mono text-[11px] text-research-muted uppercase font-semibold">
-                {depth} MODE
+                {depth} SQUAD MODE
               </span>
             </div>
-            <h2 className="font-serif text-xl sm:text-2xl md:text-3xl text-research-ink italic font-normal break-words">
+            <h1 className="font-serif text-xl sm:text-2xl md:text-3xl text-research-ink italic font-normal break-words">
               "{topic}"
-            </h2>
+            </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
             <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-full bg-research-surface border border-research-border text-xs font-mono">
               <span
                 className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ${
@@ -127,18 +164,27 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
                 }`}
               />
               <span className="font-semibold text-research-primary uppercase tracking-wide text-[10px] sm:text-xs">
-                {isComplete ? 'RESEARCH COMPLETE' : error ? 'ERROR' : 'RESEARCHING'}
+                {isComplete ? 'DOSSIER READY' : error ? 'INTERRUPTED' : 'AGENTS ACTIVE'}
               </span>
             </div>
 
             <div className="font-mono text-[11px] sm:text-xs font-semibold text-research-secondary px-2.5 sm:px-3 py-1.5 rounded-full bg-research-paper border border-research-borderLight whitespace-nowrap">
-              {formatElapsed(elapsedSeconds)}
+              {formatElapsed(displayedElapsedSeconds)}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowGraph((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-research-paper border border-research-borderLight hover:border-research-blue/50 text-[11px] font-mono font-semibold text-research-secondary hover:text-research-primary transition-colors min-h-[32px]"
+            >
+              {showGraph ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{showGraph ? 'Hide Network' : 'Show Network'}</span>
+            </button>
           </div>
         </div>
 
         {/* 7-Stage Progression Bar */}
-        <div className="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-research-borderLight min-w-0">
+        <div className="mt-5 pt-4 border-t border-research-borderLight min-w-0">
           <div className="grid grid-cols-7 gap-1 sm:gap-2 min-w-0">
             {STAGES.map((stage, idx) => {
               const isPassed = idx < activeStageIndex || isComplete;
@@ -151,7 +197,7 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
                       isPassed
                         ? 'bg-research-blue'
                         : isCurrent
-                        ? 'bg-research-blue/60 animate-pulse'
+                        ? 'bg-research-blue/70 animate-pulse'
                         : 'bg-research-border/60'
                     }`}
                   />
@@ -172,6 +218,30 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Narrative Agent-to-Agent Handoff Theater */}
+      <AgentStoryStage
+        topic={topic}
+        depth={depth}
+        events={events}
+        isComplete={isComplete}
+        error={error}
+      />
+
+      {/* Live Multi-Agent Relay Network Graph */}
+      {showGraph && (
+        <AgenticHeroGraph
+          mode="live"
+          isResearching={!isComplete && !error}
+          isComplete={isComplete}
+          activeStepName={latestEvent?.step_name}
+          activeMessage={latestEvent?.friendly_message}
+          topic={topic}
+          depth={depth}
+          completedAgentIds={completedAgentIds}
+          iteration={metrics.iterations}
+        />
+      )}
 
       {/* Live Compact Metrics */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 min-w-0">
@@ -212,91 +282,78 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
         </div>
       </div>
 
-      {/* Vertical Animated Research Trail */}
-      <div className="p-4 sm:p-6 md:p-8 rounded-2xl bg-research-paper border border-research-border shadow-subtle min-w-0">
-        <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-1 pb-4 mb-4 sm:mb-6 border-b border-research-borderLight">
+      {/* Chronological Agent Dispatch Log */}
+      <div className="p-4 sm:p-6 rounded-2xl bg-research-paper border border-research-border shadow-subtle min-w-0">
+        <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-1 pb-3.5 mb-4 border-b border-research-borderLight">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-research-blue animate-pulse shrink-0" />
             <span className="font-mono text-xs font-bold uppercase tracking-wider text-research-primary">
-              Live Investigation Trail
+              Inter-Agent Dispatch Log
             </span>
           </div>
           <span className="font-mono text-[11px] text-research-muted">
-            {events.length} pipeline events captured
+            {events.length} dispatches recorded
           </span>
         </div>
 
         {events.length === 0 ? (
-          <div className="py-12 text-center text-research-muted font-mono text-xs flex flex-col items-center gap-2">
+          <div className="py-10 text-center text-research-muted font-mono text-xs flex flex-col items-center gap-2">
             <RefreshCw className="w-5 h-5 text-research-blue animate-spin" />
-            <span>Establishing pipeline connection and formulating initial hypotheses...</span>
+            <span>Mission Commander is analyzing your directive and briefing Web Scout...</span>
           </div>
         ) : (
-          <div ref={scrollRef} className="max-h-[380px] sm:max-h-[460px] overflow-y-auto pr-1 sm:pr-2 space-y-3 sm:space-y-4">
+          <div ref={scrollRef} className="max-h-[340px] overflow-y-auto pr-1 sm:pr-2 space-y-3">
             <AnimatePresence initial={false}>
               {events.map((event, idx) => {
                 const isLatest = idx === events.length - 1 && !isComplete;
-                const isGap = event.step_name.includes('GAP');
-                const isContradiction = event.step_name.includes('CONTRADICTION');
-                const isVerify = event.step_name.includes('CLAIM') || event.step_name.includes('CONFIDENCE');
-                const isSynthesis = event.step_name.includes('SYNTHESIS') || event.step_name === 'COMPLETE';
+                const agent = resolveAgentForStep(event.step_name);
+                const prevAgent = idx > 0 ? resolveAgentForStep(events[idx - 1].step_name) : null;
+                const isHandoff = prevAgent && prevAgent.id !== agent.id;
 
                 return (
                   <motion.div
                     key={`${event.clock_time}-${idx}`}
-                    initial={{ opacity: 0, y: 10 }}
+                    initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.35, ease: 'easeOut' }}
-                    className="flex items-start gap-2.5 sm:gap-4 relative group min-w-0"
+                    transition={{ duration: 0.25, ease: 'easeOut' }}
+                    className={`flex items-start gap-2.5 sm:gap-3.5 p-2.5 sm:p-3 rounded-xl border transition-colors min-w-0 ${
+                      isLatest
+                        ? 'bg-research-blue/[0.04] border-research-blue/35'
+                        : 'bg-research-surface/40 border-research-borderLight'
+                    }`}
                   >
-                    {/* Compact responsive timestamp column */}
-                    <div className="font-mono text-[10px] sm:text-xs font-medium text-research-muted w-16 sm:w-24 shrink-0 pt-0.5 truncate">
+                    <div className="font-mono text-[10px] sm:text-xs font-medium text-research-muted w-16 sm:w-20 shrink-0 pt-0.5 truncate">
                       {event.clock_time}
                     </div>
 
-                    {/* Node indicator */}
-                    <div className="relative flex flex-col items-center shrink-0 mt-1">
-                      <div
-                        className={`w-3.5 h-3.5 rounded-full flex items-center justify-center transition-all ${
-                          isLatest
-                            ? 'bg-research-blue ring-4 ring-research-blue/20 animate-pulse'
-                            : isGap
-                            ? 'bg-research-warning'
-                            : isContradiction
-                            ? 'bg-research-coral'
-                            : isVerify
-                            ? 'bg-research-green'
-                            : isSynthesis
-                            ? 'bg-research-deepBlue'
-                            : 'bg-research-primary'
-                        }`}
-                      >
-                        {isLatest && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isHandoff && prevAgent && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[9px] text-research-muted">
+                            <span>{prevAgent.shortLabel}</span>
+                            <ArrowRight className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[9px] font-bold uppercase ${agent.badgeBgClass} ${agent.badgeTextClass}`}
+                        >
+                          {agent.code} · {agent.shortLabel}
+                        </span>
                       </div>
 
-                      {/* Connecting vertical line to next event */}
-                      {idx < events.length - 1 && (
-                        <div className="w-[1.5px] h-6 bg-research-borderLight group-hover:bg-research-border mt-1" />
-                      )}
-                    </div>
-
-                    {/* Event Message */}
-                    <div className="flex-1 min-w-0 pb-1">
                       <div
-                        className={`font-sans text-xs sm:text-sm leading-relaxed break-words ${
-                          isLatest
-                            ? 'font-bold text-research-blue'
-                            : 'font-normal text-research-primary'
+                        className={`font-sans text-xs sm:text-sm leading-snug break-words ${
+                          isLatest ? 'font-bold text-research-ink' : 'font-medium text-research-primary'
                         }`}
                       >
                         {event.friendly_message}
                         {isLatest && (
-                          <span className="inline-block w-1.5 h-3.5 bg-research-blue ml-1.5 animate-pulse" />
+                          <span className="inline-block w-1.5 h-3.5 bg-research-blue ml-1.5 align-middle animate-pulse" />
                         )}
                       </div>
 
                       {event.details && event.details !== event.friendly_message && (
-                        <div className="font-body text-[11px] sm:text-xs text-research-muted mt-0.5 break-words line-clamp-3 sm:line-clamp-none">
+                        <div className="font-body text-[11px] text-research-muted break-words">
                           {event.details}
                         </div>
                       )}
@@ -310,11 +367,14 @@ export const LiveResearchTrail: React.FC<LiveResearchTrailProps> = ({
 
         {/* Error notification if pipeline encountered issues */}
         {error && (
-          <div className="mt-6 p-4 rounded-xl bg-research-coralLight border border-research-coral/40 flex items-start gap-3 text-research-coral min-w-0">
+          <div
+            role="alert"
+            className="mt-5 p-4 rounded-xl bg-research-coralLight border border-research-coral/40 flex items-start gap-3 text-research-coral min-w-0"
+          >
             <AlertCircle className="w-5 h-5 text-research-coral shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="font-sans text-xs font-bold uppercase tracking-wider">
-                Research Pipeline Error
+                Research Pipeline Interrupted
               </div>
               <div className="font-body text-xs mt-0.5 break-words text-research-primary">{error}</div>
             </div>

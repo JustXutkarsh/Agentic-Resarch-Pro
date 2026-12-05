@@ -13,14 +13,18 @@
     "@radix-ui/react-dialog": "^1.1.23",
     "@xyflow/react": "^12.11.6",
     "autoprefixer": "^10.6.0",
+    "canvas-confetti": "^1.9.4",
     "framer-motion": "^13.2.0",
     "lucide-react": "^1.46.0",
     "postcss": "^8.5.28",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "tailwindcss": "^3.4.19"
   },
   "devDependencies": {
+    "@types/canvas-confetti": "^1.9.0",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",

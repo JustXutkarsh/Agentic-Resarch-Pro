@@ -12,9 +12,9 @@ research_dossier_*.pdf
 *.pdf
 .DS_Store
 .chroma/
-chroma_data/
+chroma_/data/
 scratch/
-data/
+/data/
 nvidia_live_validation_result.json
 node_modules/
 frontend/node_modules/
