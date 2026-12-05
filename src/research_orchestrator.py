@@ -330,6 +330,7 @@ class ResearchOrchestrator:
                         "source_domain": getattr(doc, "source_domain", ""),
                         "source_type": getattr(doc, "source_type", "web"),
                         "publisher": getattr(doc, "publisher", ""),
+                        "published_date": (getattr(doc, "metadata", None) or {}).get("published_date", ""),
                         "research_session_id": session_id,
                     }
                 )
@@ -394,8 +395,19 @@ class ResearchOrchestrator:
         # -------------------------------------------------------------
         # Phase C: Report Synthesis (Writer Agent)
         # -------------------------------------------------------------
-        report_step("SYNTHESIZER", 0.70, "Synthesizing structured research report with reasoning LLM...")
-        evidence_for_summary = [r["text"] for r in state.retrieved_chunks]
+        report_step("SYNTHESIZER", 0.70, "Synthesizing IEEE-grade research paper from retrieved articles...")
+        evidence_for_summary = []
+        for r in state.retrieved_chunks:
+            meta = r.get("metadata") or {}
+            src_title = meta.get("source_title", "").strip()
+            src_domain = meta.get("source_domain", "").strip()
+            src_url = meta.get("source_url", "").strip()
+            pub_date = meta.get("published_date", "").strip()
+            header_parts = [p for p in [src_title, src_domain, pub_date, src_url] if p]
+            if header_parts:
+                evidence_for_summary.append(f"[SOURCE: {' | '.join(header_parts)}]\n{r['text']}")
+            else:
+                evidence_for_summary.append(r["text"])
         report = self.summarizer.summarize(
             topic=topic,
             documents=evidence_for_summary,

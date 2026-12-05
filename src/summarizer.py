@@ -1,12 +1,13 @@
 """
 Research Report Synthesis Writer for Agentic Research PRO.
-Synthesizes retrieved evidence into a structured, publication-quality research dossier
-covering Summary, Key Insights, Pros, Cons, and Citations.
-Uses GPT-4o with strict factual adherence and fallback support.
+Synthesizes retrieved web articles, news reports, and academic papers into an
+IEEE-caliber publication monograph with inline numbered citations [1], [2],
+strict topical fidelity, and zero internal system/verification jargon.
 """
 
 import logging
 from typing import List, Dict, Any, Optional
+from urllib.parse import urlparse
 from openai import OpenAI
 from src.config import LLM_MODEL
 from src.research_planner import ResearchPlan
@@ -15,8 +16,37 @@ from src.llm import LLMProvider, get_llm_provider, OpenAICompatibleClientAdapter
 logger = logging.getLogger(__name__)
 
 
+def _extract_domain(url: str) -> str:
+    try:
+        return urlparse(url).netloc.lower().replace("www.", "")
+    except Exception:
+        return ""
+
+
+def _build_ieee_reference_block(sources: Optional[List[Dict[str, Any]]], limit: int = 20) -> str:
+    """Format discovered internet articles and papers into numbered IEEE reference entries."""
+    if not sources:
+        return "No external source metadata provided."
+
+    lines = []
+    for idx, src in enumerate(sources[:limit], start=1):
+        url = (src.get("url") or "").strip()
+        if not url:
+            continue
+        title = (src.get("title") or "").strip() or url
+        domain = (src.get("source_domain") or src.get("domain") or _extract_domain(url)).strip()
+        pub_date = (src.get("published_date") or "").strip()
+        snippet = (src.get("snippet") or "").strip()
+
+        date_part = f", {pub_date}" if pub_date else ""
+        snippet_part = f"\n    Excerpt: {snippet[:320]}" if snippet else ""
+        lines.append(f"[{idx}] \"{title},\" {domain}{date_part}. URL: {url}{snippet_part}")
+
+    return "\n".join(lines) if lines else "No external source URLs provided."
+
+
 class Summarizer:
-    """Synthesizes structured research reports from evidence and plan."""
+    """Synthesizes IEEE-grade research papers from retrieved internet articles and studies."""
 
     def __init__(
         self,
@@ -51,215 +81,176 @@ class Summarizer:
         sources: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """
-        Generate a structured research report backed by evidence.
+        Generate an IEEE-grade research monograph synthesizing detailed articles,
+        news reports, and empirical studies strictly about `topic`.
         """
         if not documents:
             return (
-                f"# Research Report: {topic}\n\n"
-                "### Summary\nInsufficient evidence could be retrieved for this topic.\n\n"
-                "### Key Insights\n- No verified insights available.\n\n"
-                "### Pros & Cons\n**Pros:**\n- N/A\n\n**Cons:**\n- N/A\n\n"
-                "### Citations\n- No sources available."
+                f"# {topic}\n\n"
+                "## Abstract\nNo retrievable external articles were available to compile a synthesis for this topic.\n\n"
+                "## References\n- No external articles retrieved."
             )
 
         d_upper = depth.upper()
-        
-        # Determine evidence passage allocation and token targets based on depth
+
         if "DEEP" in d_upper:
             doc_limit = 30
-            max_tokens = 4000
+            max_tokens = 5000
+            char_limit = 2000
             temperature = 0.2
         elif "QUICK" in d_upper:
             doc_limit = 10
-            max_tokens = 1500
+            max_tokens = 2000
+            char_limit = 1600
             temperature = 0.2
         else:  # STANDARD
             doc_limit = 20
-            max_tokens = 2800
+            max_tokens = 3600
+            char_limit = 1800
             temperature = 0.2
 
-        joined_evidence = ""
+        joined_articles = ""
         for idx, doc in enumerate(documents[:doc_limit]):
-            joined_evidence += f"\n--- EVIDENCE PASSAGE [EVP-{idx+1:02d}] ---\n{doc[:1400]}\n"
+            joined_articles += f"\n--- ARTICLE EXCERPT {idx+1:02d} ---\n{doc[:char_limit]}\n"
 
         plan_context = ""
         if plan:
             plan_context = (
-                f"CORE RESEARCH QUESTION: {plan.main_question}\n"
-                f"INVESTIGATIVE DIMENSIONS: {', '.join(plan.research_dimensions)}\n"
+                f"CORE QUESTION: {plan.main_question}\n"
+                f"ANALYTICAL DIMENSIONS: {', '.join(plan.research_dimensions)}\n"
             )
 
-        sources_context = ""
-        if sources:
-            urls = []
-            for s in sources[:15]:
-                u = s.get("url", "")
-                t = s.get("tier", 3)
-                st = s.get("source_type", "web")
-                if u:
-                    urls.append(f"- {u} (Tier {t}: {st})")
-            sources_context = "AVAILABLE RETRIEVED SOURCES:\n" + "\n".join(urls)
+        references_block = _build_ieee_reference_block(sources, limit=20)
+
+        shared_rules = f"""
+STRICT AUTHORING STANDARDS (IEEE TRANSACTIONS & INVESTIGATIVE JOURNALISM STYLE):
+1. SUBJECT PURITY — ZERO SYSTEM/META JARGON:
+   - Write EXCLUSIVELY about '{topic}'.
+   - NEVER mention internal AI pipelines, vector stores, chunks, embeddings, NLI, confidence heuristics, source tiers, claim verification matrices, evidence passage IDs ([EVP-XX]), or how many queries/sources were processed.
+   - NEVER write phrases like "This report analyzed...", "Empirical evidence identified alongside notable perspective divergence", "Heuristic grounded in institutional source authority", or "Information gaps in our retrieval".
+2. REAL NEWS ARTICLES & LITERATURE SYNTHESIS:
+   - Ground every paragraph in concrete facts, named organizations, dates, numbers, benchmarks, policies, and findings reported in the provided internet articles and papers.
+   - Cite sources inline using IEEE bracketed numbering matching the Reference list (e.g., "...as reported by Reuters in 2026 [2]", "...demonstrated in recent benchmarks [1], [4]").
+3. FORMAL IEEE ACADEMIC STYLE:
+   - Maintain crisp, authoritative, publication-grade prose with Roman-numeral section headings (## I., ## II., etc.), comparative Markdown tables where quantitative/structural comparisons exist, and zero fluff or filler.
+"""
 
         if "DEEP" in d_upper:
             prompt = f"""
-You are a senior principal research fellow writing an exhaustive, evidence-dense, publication-grade scientific and economic dossier.
+You are a senior IEEE fellow and investigative domain researcher authoring a comprehensive, publication-grade research paper on '{topic}'.
 
 TOPIC: {topic}
-RESEARCH DEPTH: DEEP (Rigorous Multi-Dimensional Investigation)
 {plan_context}
 
-RETRIEVED EVIDENCE PASSAGES:
-{joined_evidence}
+NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline IEEE citations):
+{references_block}
 
-{sources_context}
+COLLECTED ARTICLE & PAPER CONTENT:
+{joined_articles}
 
-CRITICAL EVIDENCE INTEGRITY & DENSITY MANDATE:
-1. STRICT SUBJECT RELEVANCE: Focus strictly and exclusively on the core topic '{topic}'. DO NOT drift into generic enterprise software tropes, SaaS monetization, cloud compute clusters, or unrelated commercial cliches unless directly stated in the evidence regarding this specific topic.
-2. EVIDENCE DENSITY OVER PAGE COUNT: Prioritize factual density, technical precision, and analytical completeness. DO NOT generate filler, repetitive prose, or empty transitions to artificially lengthen the report. Every paragraph must convey substantive technical, physical, economic, or empirical mechanisms.
-3. GROUNDING & EVIDENCE CITATIONS: Ground all factual assertions, specifications, and dates in the provided evidence passages. Reference relevant evidence identifiers (e.g. [EVP-01], [EVP-04]) where appropriate.
-4. ROADMAP TARGETS VS EMPIRICAL PROOFS: When citing company roadmaps (e.g. IBM Starling, Google Quantum AI), accurately frame them as official roadmap targets rather than established retrospective achievements.
-5. NO REPORT SELF-METADATA AS CLAIMS: In Section 7, only discuss substantive domain assertions (e.g. qubit counts, gate fidelities, error correction thresholds, commercial timeframes). NEVER discuss internal report metadata like "This report analyzed 29 evidence chunks".
+{shared_rules}
 
-Structure the dossier following this rigorous academic hierarchy:
+Follow this exact IEEE monograph structure:
 
-# Research Report: {topic}
+# {topic}
 
 ## Abstract
-<Rigorous 150-250 word scientific abstract summarizing research problem, evidence base, core findings, and broader implications>
+<180-250 word rigorous abstract summarizing the core question, scope of recent industry/news developments and literature reviewed, key quantitative findings, and primary conclusions.>
 
-## Executive Summary
-<Authoritative 300-450 word synthesis of the investigation outcome, key dynamics, and consensus reality>
+## I. Introduction
+<Detailed background, real-world context, and why '{topic}' is currently pivotal across technical, economic, or societal dimensions. Cite foundational sources inline [1], [2].>
 
-## 1. Introduction & Research Scope
-<Detailed context defining the core question, scope of investigation, and analytical necessity across dimensions>
+## II. Current Landscape & Recent News Synthesis
+<Comprehensive synthesis of recent news coverage, announcements, policy shifts, market reports, and published studies found in the collected articles. Include exact dates, figures, named entities, and inline IEEE citations [1]–[N].>
 
-## 2. Related Research & Literature Analysis
-<Comprehensive literature review examining published research, institutional findings, and authoritative studies identified in the evidence>
+## III. Comparative Technical & Structural Analysis
+<Deep analytical examination across the core dimensions of '{topic}'. Include at least one clean Markdown comparison table summarizing key metrics, approaches, organizations, or trade-offs supported by the articles.>
 
-## 3. Comprehensive Evidence & Multi-Dimensional Analysis
-<Systematic examination of technical, architectural, physical, and economic dimensions. Cite specific empirical data, error thresholds, engineering hurdles, and scaling metrics from evidence>
+## IV. Competing Perspectives & Active Debates
+<Rigorous discussion of where industry leaders, economists, researchers, or news reports disagree—contrasting distinct timeframes, methodologies, assumptions, and risk assessments with citations.>
 
-## 4. Multi-Perspective Evaluation
-### Optimistic Perspective
-<Detailed examination of technical progress, architectural breakthroughs, and roadmap commitments supported by evidence>
-### Balanced Perspective
-<Nuanced assessment reconciling theoretical milestones with practical engineering constraints>
-### Skeptical Perspective
-<Rigorous examination of physical bottlenecks, error correction overhead, thermodynamic/hardware scaling limits, and capital barriers>
+## V. Unresolved Challenges & Future Outlook
+<Concrete domain-level challenges, regulatory/engineering bottlenecks, and projected trajectory strictly within '{topic}'.>
 
-## 5. Empirical Contradictions & Counter-Evidence Analysis
-<Deep analysis of where retrieved evidence diverges across operational regimes (e.g., NISQ sampling vs Fault-Tolerant production), competing hardware platforms, or diverging commercial timelines>
+## VI. Conclusion
+<Decisive, balanced synthesis directly answering the core question.>
 
-## 6. Information Gaps & Evidentiary Boundaries
-<Discussion of unresolved technical parameters, missing experimental demonstrations, and areas requiring ongoing empirical monitoring>
-
-## 7. Factual Claim Verification & Grounding
-<Structured examination of key empirical claims evaluated against retrieved passages and source citations>
-
-## 8. Strategic Implications & Discussion
-<Discussion of broader scientific, technological, industrial, and economic implications resulting from the evidence>
-
-## 9. Research Limitations & Uncertainties
-<Rigorous academic limitations, data latency caveats, and unresolved physical or economic variables>
-
-## 10. Conclusion & Outlook
-<Decisive analytical synthesis directly answering the core research question>
-
-## References & Academic Citations
-<Clean list of authoritative source links and literature references>
+## References
+<Complete IEEE-style numbered reference list [1] through [N] matching the inline citations, formatted as: [1] "Article Title," Publisher/Domain, Date (if known). Available: URL>
 """
         elif "QUICK" in d_upper:
             prompt = f"""
-You are an executive research analyst compiling a concise, high-impact research brief.
+You are an IEEE technical analyst authoring a focused, publication-grade research brief on '{topic}'.
 
 TOPIC: {topic}
-RESEARCH DEPTH: QUICK (Essential Evidence Brief)
 {plan_context}
 
-RETRIEVED EVIDENCE PASSAGES:
-{joined_evidence}
+NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline IEEE citations):
+{references_block}
 
-{sources_context}
+COLLECTED ARTICLE & PAPER CONTENT:
+{joined_articles}
 
-INSTRUCTIONS:
-1. Synthesize the core factual evidence into a punchy, rigorous research brief.
-2. Focus strictly on evidence density without filler, repetition, or unrelated business tropes.
-3. Follow this layout:
+{shared_rules}
 
-# Research Report: {topic}
+Follow this crisp IEEE brief structure:
 
-## Executive Summary
-<Concise 150-250 word executive summary providing clear, actionable overview>
+# {topic}
 
-## Key Findings & Strategic Insights
-- **Insight 1**: Detailed explanation grounded in evidence
-- **Insight 2**: Detailed explanation grounded in evidence
-- **Insight 3**: Detailed explanation grounded in evidence
+## Abstract
+<120-160 word concise executive abstract summarizing the current reality, key news developments, and primary conclusion.>
 
-## Main Evidence & Analysis
-<2-3 well-developed analytical paragraphs examining core evidence passages and operational realities>
+## I. Key Findings from Recent Reports & Articles
+<Detailed bullet points and analytical prose highlighting concrete news events, figures, dates, and studies with inline IEEE citations [1], [2].>
 
-## Conclusion
-<Decisive concluding synthesis answering the core question>
+## II. Comparative Analysis & Outlook
+<Analytical examination of major drivers, constraints, and near-term outlook with a Markdown table if quantitative comparisons apply.>
 
-## Source Citations & References
-<Clean list of primary source URLs>
+## III. Conclusion
+<Clear, direct answer to '{topic}'.>
+
+## References
+<Clean IEEE numbered reference list [1]–[N] with titles, domains, dates (if known), and URLs.>
 """
         else:  # STANDARD
             prompt = f"""
-You are a senior research analyst compiling a structured, comprehensive research dossier.
+You are a senior IEEE analyst and investigative researcher authoring a thorough, publication-grade research paper on '{topic}'.
 
 TOPIC: {topic}
-RESEARCH DEPTH: STANDARD (Balanced Investigation)
 {plan_context}
 
-RETRIEVED EVIDENCE PASSAGES:
-{joined_evidence}
+NUMBERED REFERENCE SOURCES (use these exact [N] indices for inline IEEE citations):
+{references_block}
 
-{sources_context}
+COLLECTED ARTICLE & PAPER CONTENT:
+{joined_articles}
 
-INSTRUCTIONS:
-1. Synthesize the factual evidence into an objective, deeply detailed executive research report.
-2. Ground all statements strictly in the provided evidence. Focus on technical and economic realities specific to '{topic}'.
-3. Avoid generic filler, unrelated software/cloud cliches, and repetitive phrasing.
-4. Follow this layout:
+{shared_rules}
 
-# Research Report: {topic}
+Follow this IEEE research paper structure:
 
-## Executive Summary
-<Comprehensive 250-350 word executive synthesis>
+# {topic}
 
-## Research Scope & Investigative Methodology
-<Overview of the research question, core investigative dimensions, and scope>
+## Abstract
+<150-220 word authoritative abstract summarizing context, primary findings from recent articles and research, and conclusions.>
 
-## Key Findings & Strategic Insights
-- **Finding 1**: Detailed explanation with evidence
-- **Finding 2**: Detailed explanation with evidence
-- **Finding 3**: Detailed explanation with evidence
-- **Finding 4**: Detailed explanation with evidence
+## I. Introduction
+<Context, scope, and significance of '{topic}' grounded in cited literature [1], [2].>
 
-## In-Depth Evidence & Dimensional Analysis
-<Detailed narrative examining evidence across dimensions with specific data points and qualitative insights>
+## II. News Coverage & Empirical Developments
+<Detailed synthesis of real-world articles, news reports, industry data, and published findings. Cite dates, organizations, and statistics inline using [1], [2], etc.>
 
-## Multiple Perspectives & Consensus
-### Optimistic Viewpoint
-<Key arguments and structural opportunities supported by evidence>
-### Balanced Viewpoint
-<Consensus assessment and practical constraints>
-### Skeptical Viewpoint
-<Identified risks, physical limits, and counter-arguments>
+## III. Multi-Dimensional Analysis & Key Comparisons
+<In-depth analysis of technical, economic, and operational mechanisms across the key dimensions. Include a clean Markdown table comparing key findings, actors, or trade-offs when supported by the sources.>
 
-## Where Evidence Disagrees (Contradictions)
-<Key areas where data points or expert analyses diverge, distinguishing between different operational regimes or timeframes>
+## IV. Divergent Viewpoints & Open Challenges
+<Balanced examination of conflicting analyst/expert views, risks, and unresolved subject-matter questions.>
 
-## Evidence Gaps & Investigation Trajectory
-<Discussion of detected information gaps and evidentiary boundaries>
+## V. Conclusion
+<Definitive, evidence-grounded conclusion answering '{topic}'.>
 
-## Conclusion
-<Definitive, evidence-grounded conclusion>
-
-## Source Citations & References
-<Clean list of authoritative source links>
+## References
+<Complete IEEE numbered reference list [1]–[N] formatted as: [1] "Article Title," Publisher/Domain, Date (if known). Available: URL>
 """
 
         try:
@@ -268,9 +259,13 @@ INSTRUCTIONS:
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are an elite, objective research analyst creating structured, evidence-backed research dossiers with zero filler and strict topical fidelity."
+                        "content": (
+                            "You are an IEEE Transactions fellow and investigative journalist. "
+                            "Write deeply detailed, publication-grade research papers grounded strictly in the provided articles and news sources, "
+                            "with IEEE [N] inline citations and zero meta-commentary about AI pipelines, heuristics, or retrieval systems."
+                        ),
                     },
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": prompt},
                 ],
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -280,25 +275,29 @@ INSTRUCTIONS:
             return report.strip()
 
         except Exception as e:
-            logger.warning(f"Report synthesis failed: {e}. Generating deterministic summary.")
-            citations = [s.get("url") for s in (sources or []) if s.get("url")][:8]
-            cite_str = "\n".join(f"- {c}" for c in citations) if citations else "- Source URLs not recorded."
+            logger.warning(f"Report synthesis failed: {e}. Generating source-grounded fallback summary.")
+            ref_lines = []
+            highlights = []
+            for idx, src in enumerate((sources or [])[:10], start=1):
+                url = src.get("url", "")
+                title = src.get("title") or url
+                domain = _extract_domain(url)
+                pub_date = src.get("published_date") or ""
+                snippet = (src.get("snippet") or "").strip()
+                if url:
+                    date_str = f" ({pub_date})" if pub_date else ""
+                    ref_lines.append(f"[{idx}] \"{title},\" {domain}{date_str}. Available: {url}")
+                if snippet:
+                    highlights.append(f"- **{title}** ({domain}{', ' + pub_date if pub_date else ''}): {snippet} [{idx}]")
+
+            highlights_str = "\n".join(highlights) if highlights else "- Detailed article summaries could not be synthesized at this time."
+            refs_str = "\n".join(ref_lines) if ref_lines else "- No external source links recorded."
+
             return (
-                f"# Research Report: {topic} (Fallback Synthesis)\n\n"
-                f"## Executive Summary\n"
-                f"An autonomous research investigation into '{topic}' was performed at {depth} depth. "
-                f"A total of {len(documents)} evidence passages were analyzed across the designated research dimensions.\n\n"
-                f"## Key Findings & Strategic Insights\n"
-                f"- **Evidence Base**: Retrieved and evaluated {len(documents)} relevant passages from literature sources.\n"
-                f"- **Core Finding**: Empirical findings indicate technical scaling and operational constraints for {topic}.\n"
-                f"- **Perspective Divergence**: Technical feasibility estimates diverge based on architectural models and operational assumptions.\n\n"
-                f"## In-Depth Evidence & Dimensional Analysis\n"
-                f"Analysis of indexed evidence indicates that '{topic}' encompasses engineering limits, error thresholds, and economic factors. "
-                f"Primary sources emphasize that viability depends on overcoming core physical hurdles and demonstrating sustained performance.\n\n"
-                f"## Multiple Perspectives & Consensus\n"
-                f"### Optimistic Viewpoint\nOngoing research milestones and platform developments indicate continuous progress.\n\n"
-                f"### Skeptical Viewpoint\nUnderlying hardware error rates and scaling overhead present substantial barriers.\n\n"
-                f"## Conclusion\n"
-                f"Evidence highlights that realization of {topic} requires addressing fundamental technical barriers before commercial deployment.\n\n"
-                f"## Source Citations & References\n{cite_str}"
+                f"# {topic}\n\n"
+                f"## Abstract\n"
+                f"This brief compiles key reporting and published findings regarding {topic} across the retrieved web articles and literature listed below.\n\n"
+                f"## I. Reported Developments & Source Summaries\n"
+                f"{highlights_str}\n\n"
+                f"## References\n{refs_str}"
             )

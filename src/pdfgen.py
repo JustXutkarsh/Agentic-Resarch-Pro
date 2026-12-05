@@ -1,15 +1,8 @@
 """
-PDF Dossier Generator for Agentic Research.
-Built using ReportLab with clean typographic hierarchy, custom styling,
-and automated sections:
-1. Cover / Executive Header (Topic, Date, Depth, Session ID)
-2. Executive Verdict & Core Findings
-3. Research Findings & In-Depth Analytical Narrative
-4. Evidence Grounding & Claim Verification Matrix
-5. Contradictions & Divergent Perspectives (if detected)
-6. Explainable Research Confidence & Academic Limitations
-7. Authoritative Citations & Source Links
-8. Permanent Running Footer: 'Built by - Utkarsh Pandey | Page X of Y'
+IEEE-Style Research Paper & Investigative Dossier PDF Generator for Agentic Research.
+Built using ReportLab with DejaVu Unicode fonts, crisp academic typography,
+Markdown table support, numbered IEEE references, and clean running headers/footers:
+- Permanent Running Footer: 'Built by - Utkarsh Pandey | Page X of Y'
 """
 
 import re
@@ -18,6 +11,7 @@ import logging
 import os
 from datetime import datetime
 from typing import Optional, Any, List
+from urllib.parse import urlparse
 
 try:
     import pypdf
@@ -43,7 +37,6 @@ from reportlab.platypus import (
     Table,
     TableStyle,
     HRFlowable,
-    KeepTogether,
 )
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase import pdfmetrics
@@ -112,14 +105,19 @@ def register_unicode_fonts():
         except Exception as e:
             logger.warning(f"Failed to register bundled DejaVu fonts: {e}")
 
-    # Fallback to system Arial Unicode if available
     system_arial_unicode = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
     if not os.path.exists(system_arial_unicode):
         system_arial_unicode = "/Library/Fonts/Arial Unicode.ttf"
     if os.path.exists(system_arial_unicode):
         try:
             pdfmetrics.registerFont(TTFont("ArialUnicode", system_arial_unicode))
-            registerFontFamily("ArialUnicode", normal="ArialUnicode", bold="ArialUnicode", italic="ArialUnicode", boldItalic="ArialUnicode")
+            registerFontFamily(
+                "ArialUnicode",
+                normal="ArialUnicode",
+                bold="ArialUnicode",
+                italic="ArialUnicode",
+                boldItalic="ArialUnicode",
+            )
             _FONTS_REGISTERED = True
             _RESOLVED_FONTS = ("ArialUnicode", "ArialUnicode", "ArialUnicode", "Courier")
             logger.info("Registered Arial Unicode font as fallback.")
@@ -142,63 +140,48 @@ def _escape(text: Any) -> str:
 def _format_markdown_for_reportlab(text: str, mono_font: str = "DejaVuSansMono") -> str:
     """
     Transforms markdown formatting into safe ReportLab inline XML tags while preserving
-    Unicode technical notation (superscripts, subscripts, Greek/math symbols, hyphens):
-    - Converts HTML entities (&minus;, &times;, &ge;, etc.) to actual Unicode characters
-    - Converts **bold** -> <b>bold</b>
-    - Converts *italic* -> <i>italic</i>
-    - Converts `code` -> <font name='DejaVuSansMono'>code</font>
-    - Converts [title](url) -> <a href='url' color='#2563eb'><u>title</u></a>
-    Strips raw markdown syntax so no raw asterisks or hashes leak into the PDF.
+    Unicode technical notation (superscripts, subscripts, Greek/math symbols, hyphens).
     """
     if not text:
         return ""
 
-    # Unescape HTML entities first (&minus; -> −, &times; -> ×, &ge; -> ≥, &ndash; -> –, etc.)
     text = html.unescape(text)
 
-    # First, handle markdown links: [label](url)
     link_pattern = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
     links = []
+
     def link_repl(match):
         links.append((match.group(1), match.group(2)))
         return f"__LINK_{len(links)-1}__"
-    
-    text = link_pattern.sub(link_repl, text)
 
-    # Escape HTML special characters for ReportLab XML parser
+    text = link_pattern.sub(link_repl, text)
     safe = _escape(text)
 
-    # Convert bold: **text** -> <b>text</b>
     safe = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", safe)
-    # Convert italic: *text* -> <i>text</i>
     safe = re.sub(r"\*([^*]+)\*", r"<i>\1</i>", safe)
-    # Convert inline code: `text` -> <font name='mono_font'>\1</font>
     safe = re.sub(r"`([^`]+)`", rf"<font name='{mono_font}'>\1</font>", safe)
 
-    # Restore links
     for idx, (label, url) in enumerate(links):
         safe_label = _escape(label)
         safe_url = _escape(url)
         safe = safe.replace(
             f"__LINK_{idx}__",
-            f"<a href='{safe_url}' color='#2563eb'><u>{safe_label}</u></a>"
+            f"<a href='{safe_url}' color='#1d4ed8'><u>{safe_label}</u></a>",
         )
 
-    # Clean up any residual markdown symbols
-    safe = safe.replace("### ", "").replace("## ", "").replace("# ", "")
+    safe = safe.replace("#### ", "").replace("### ", "").replace("## ", "").replace("# ", "")
     return safe
 
 
 class NumberedCanvas(canvas.Canvas):
     """
-    Two-pass canvas that dynamically calculates the total page count
-    and renders a permanent academic running header and footer on every page
-    using Unicode-capable DejaVu fonts.
+    Two-pass canvas rendering an IEEE-style running header and footer with total page count.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, paper_title: str = "Research Monograph", **kwargs):
         super().__init__(*args, **kwargs)
         self._saved_page_states = []
+        self._paper_title = paper_title
 
     def showPage(self):
         self._saved_page_states.append(dict(self.__dict__))
@@ -218,34 +201,29 @@ class NumberedCanvas(canvas.Canvas):
         self.setFont(font_regular, 8)
         self.setFillColor(colors.HexColor("#64748b"))
 
-        # Header line & title on later pages
+        # Clean IEEE running header on pages 2+
         if self._pageNumber > 1:
             self.setStrokeColor(colors.HexColor("#e2e8f0"))
-            self.setLineWidth(0.75)
-            self.line(45, 11 * 72 - 36, 8.5 * 72 - 45, 11 * 72 - 36)
-            self.drawString(45, 11 * 72 - 30, "✦ Agentic Research — Confidential Research Dossier")
-            self.drawRightString(8.5 * 72 - 45, 11 * 72 - 30, "Evidence-Grounded Investigation")
+            self.setLineWidth(0.6)
+            self.line(50, 11 * 72 - 36, 8.5 * 72 - 50, 11 * 72 - 36)
+            short_title = (self._paper_title[:68] + "...") if len(self._paper_title) > 70 else self._paper_title
+            self.drawString(50, 11 * 72 - 30, short_title)
+            self.drawRightString(8.5 * 72 - 50, 11 * 72 - 30, "Research Monograph")
 
         # Footer line on every page
         self.setStrokeColor(colors.HexColor("#e2e8f0"))
-        self.setLineWidth(0.75)
-        self.line(45, 42, 8.5 * 72 - 45, 42)
+        self.setLineWidth(0.6)
+        self.line(50, 42, 8.5 * 72 - 50, 42)
 
-        # Permanent author attribution (left)
-        self.drawString(45, 28, "Built by - Utkarsh Pandey")
-
-        # Page numbering (right)
+        self.drawString(50, 28, "Built by - Utkarsh Pandey")
         page_text = f"Page {self._pageNumber} of {page_count}"
-        self.drawRightString(8.5 * 72 - 45, 28, page_text)
+        self.drawRightString(8.5 * 72 - 50, 28, page_text)
 
         self.restoreState()
 
 
 def get_pdf_page_count(pdf_path: str) -> int:
-    """
-    Validates actual rendered PDF page count from the compiled binary file.
-    Uses pypdf or PyMuPDF (fitz) for exact verification.
-    """
+    """Validates actual rendered PDF page count from the compiled binary file."""
     if not os.path.exists(pdf_path):
         return 0
 
@@ -274,76 +252,125 @@ def get_pdf_page_count(pdf_path: str) -> int:
         return 0
 
 
+def _is_table_separator(line: str) -> bool:
+    stripped = line.strip().strip("|").strip()
+    if not stripped:
+        return False
+    return all(ch in "-:| " for ch in stripped) and "-" in stripped
+
+
+def _parse_table_row(line: str) -> List[str]:
+    trimmed = line.strip()
+    if trimmed.startswith("|"):
+        trimmed = trimmed[1:]
+    if trimmed.endswith("|"):
+        trimmed = trimmed[:-1]
+    return [cell.strip() for cell in trimmed.split("|")]
+
+
+def _render_markdown_table(table_lines: List[str], body_style, header_style, font_regular: str, font_bold: str, font_mono: str) -> Optional[Table]:
+    """Convert Markdown table lines into a styled ReportLab Table."""
+    rows_raw = [_parse_table_row(l) for l in table_lines if not _is_table_separator(l)]
+    if len(rows_raw) < 2:
+        return None
+
+    col_count = max(len(r) for r in rows_raw)
+    if col_count == 0:
+        return None
+
+    usable_width = 512.0  # 612pt letter - 50pt left - 50pt right
+    col_widths = [usable_width / col_count] * col_count
+
+    table_data = []
+    for r_idx, row in enumerate(rows_raw):
+        padded = (row + [""] * col_count)[:col_count]
+        style_to_use = header_style if r_idx == 0 else body_style
+        table_data.append([
+            Paragraph(_format_markdown_for_reportlab(cell, mono_font=font_mono), style_to_use)
+            for cell in padded
+        ])
+
+    tbl = Table(table_data, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ('FONTNAME', (0, 0), (-1, -1), font_regular),
+        ('FONTNAME', (0, 0), (-1, 0), font_bold),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
+        ('LINEABOVE', (0, 0), (-1, 0), 1.0, colors.HexColor("#0f172a")),
+        ('LINEBELOW', (0, 0), (-1, 0), 0.8, colors.HexColor("#334155")),
+        ('LINEBELOW', (0, -1), (-1, -1), 1.0, colors.HexColor("#0f172a")),
+        ('INNERGRID', (0, 1), (-1, -1), 0.35, colors.HexColor("#e2e8f0")),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+    ]))
+    return tbl
+
+
+def _extract_domain(url: str) -> str:
+    try:
+        return urlparse(url).netloc.lower().replace("www.", "")
+    except Exception:
+        return ""
+
 
 def generate_research_pdf(result: Any, output_path: str = "research_report.pdf") -> str:
     """
-    Generate a comprehensive, publication-grade research dossier PDF.
-    Applies clean editorial styles, renders full technical Unicode notations natively,
-    strips all raw markdown syntax, and attaches the permanent 'Built by - Utkarsh Pandey' running footer.
+    Generate an IEEE-caliber research paper PDF strictly focused on `result.topic`
+    and the retrieved internet articles/literature, without internal pipeline jargon.
     """
     font_regular, font_bold, font_italic, font_mono = register_unicode_fonts()
 
     doc = SimpleDocTemplate(
         output_path,
         pagesize=letter,
-        rightMargin=45,
-        leftMargin=45,
-        topMargin=48,
-        bottomMargin=54,
+        rightMargin=50,
+        leftMargin=50,
+        topMargin=52,
+        bottomMargin=56,
     )
 
     styles = getSampleStyleSheet()
 
-    # Academic & Editorial Typography Styles with Unicode DejaVu font
     title_style = ParagraphStyle(
-        "DocTitle",
+        "PaperTitle",
         parent=styles["Heading1"],
         fontName=font_bold,
-        fontSize=20,
-        leading=24,
+        fontSize=18.5,
+        leading=23,
         textColor=colors.HexColor("#0f172a"),
         spaceAfter=4,
     )
 
     subtitle_style = ParagraphStyle(
-        "DocSubtitle",
+        "PaperSubtitle",
+        parent=styles["Normal"],
+        fontName=font_italic,
+        fontSize=10,
+        leading=13.5,
+        textColor=colors.HexColor("#475569"),
+        spaceAfter=6,
+    )
+
+    meta_style = ParagraphStyle(
+        "PaperMeta",
         parent=styles["Normal"],
         fontName=font_regular,
-        fontSize=10,
-        leading=14,
-        textColor=colors.HexColor("#475569"),
-        spaceAfter=8,
-    )
-
-    verdict_title_style = ParagraphStyle(
-        "VerdictTitle",
-        parent=styles["Normal"],
-        fontName=font_bold,
-        fontSize=9,
+        fontSize=8.5,
         leading=12,
-        textColor=colors.HexColor("#0369a1"),
-        textTransform="uppercase",
-    )
-
-    verdict_text_style = ParagraphStyle(
-        "VerdictText",
-        parent=styles["Normal"],
-        fontName=font_bold,
-        fontSize=13,
-        leading=17,
-        textColor=colors.HexColor("#0f172a"),
-        spaceBefore=2,
+        textColor=colors.HexColor("#475569"),
     )
 
     h1_style = ParagraphStyle(
         "SectionH1",
         parent=styles["Heading2"],
         fontName=font_bold,
-        fontSize=12.5,
+        fontSize=12,
         leading=16,
         textColor=colors.HexColor("#0f172a"),
         spaceBefore=12,
-        spaceAfter=6,
+        spaceAfter=5,
         keepWithNext=True,
     )
 
@@ -359,244 +386,209 @@ def generate_research_pdf(result: Any, output_path: str = "research_report.pdf")
         keepWithNext=True,
     )
 
+    h3_style = ParagraphStyle(
+        "SectionH3",
+        parent=styles["Heading4"],
+        fontName=font_bold,
+        fontSize=9.5,
+        leading=13,
+        textColor=colors.HexColor("#334155"),
+        spaceBefore=6,
+        spaceAfter=3,
+        keepWithNext=True,
+    )
+
     body_style = ParagraphStyle(
-        "Body",
+        "PaperBody",
         parent=styles["Normal"],
         fontName=font_regular,
-        fontSize=9,
-        leading=13.5,
-        textColor=colors.HexColor("#334155"),
+        fontSize=9.5,
+        leading=14,
+        textColor=colors.HexColor("#1e293b"),
         spaceAfter=5,
+        alignment=4,  # Justified academic body text
     )
 
     bullet_style = ParagraphStyle(
-        "Bullet",
+        "PaperBullet",
         parent=body_style,
-        leftIndent=14,
+        leftIndent=16,
         firstLineIndent=-10,
         spaceAfter=4,
+        alignment=0,
     )
 
-    meta_style = ParagraphStyle(
-        "Meta",
-        parent=styles["Normal"],
-        fontName=font_italic,
-        fontSize=8.5,
-        leading=11,
-        textColor=colors.HexColor("#64748b"),
-    )
-
-    callout_style = ParagraphStyle(
-        "Callout",
+    quote_style = ParagraphStyle(
+        "PaperQuote",
         parent=body_style,
+        fontName=font_italic,
+        leftIndent=14,
+        rightIndent=10,
+        textColor=colors.HexColor("#334155"),
+        spaceBefore=4,
+        spaceAfter=6,
+        alignment=0,
+    )
+
+    table_header_style = ParagraphStyle(
+        "TableHeader",
+        parent=styles["Normal"],
+        fontName=font_bold,
         fontSize=8.5,
-        leading=12.5,
-        textColor=colors.HexColor("#1e293b"),
+        leading=11.5,
+        textColor=colors.HexColor("#0f172a"),
+    )
+
+    table_body_style = ParagraphStyle(
+        "TableBody",
+        parent=styles["Normal"],
+        fontName=font_regular,
+        fontSize=8.5,
+        leading=11.5,
+        textColor=colors.HexColor("#334155"),
+    )
+
+    ref_style = ParagraphStyle(
+        "ReferenceItem",
+        parent=styles["Normal"],
+        fontName=font_regular,
+        fontSize=8.5,
+        leading=12,
+        textColor=colors.HexColor("#334155"),
+        leftIndent=18,
+        firstLineIndent=-18,
+        spaceAfter=4,
     )
 
     story = []
 
-    # 1. Header & Metadata Banner
-    story.append(Paragraph(f"Research Dossier: {_escape(result.topic)}", title_style))
-    story.append(Paragraph("Evidence-Grounded Investigation & Multi-Perspective Synthesis", subtitle_style))
+    # 1. Clean IEEE Paper Header (strictly subject-focused)
+    story.append(Paragraph(_escape(result.topic), title_style))
+    story.append(Paragraph("Comprehensive News, Industry & Literature Synthesis", subtitle_style))
 
-    meta_line = (
-        f"<b>Depth:</b> {_escape(result.depth.title())} Mode &nbsp;|&nbsp; "
-        f"<b>Session ID:</b> {_escape(result.session_id[:12])} &nbsp;|&nbsp; "
-        f"<b>Compiled:</b> {datetime.now().strftime('%B %d, %Y')} &nbsp;|&nbsp; "
-        f"<b>Status:</b> Verified"
-    )
-    story.append(Paragraph(meta_line, meta_style))
+    sources_list = getattr(result, "accepted_sources", None) or []
+    meta_parts = [f"<b>Published:</b> {datetime.now().strftime('%B %d, %Y')}"]
+    if sources_list:
+        meta_parts.append(f"<b>Cited Articles &amp; Literature:</b> {len(sources_list)} Sources")
+    story.append(Paragraph(" &nbsp;|&nbsp; ".join(meta_parts), meta_style))
     story.append(Spacer(1, 6))
-    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#2563eb"), spaceAfter=10))
+    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#0f172a"), spaceAfter=10))
 
-    # 2. Executive Verdict & Confidence Callout Box
-    conf_score = int(result.confidence.overall_score) if result.confidence else 78
-    if conf_score >= 80:
-        verdict_str = "High empirical grounding with broad literature consensus across primary technical and economic dimensions."
-    elif conf_score >= 65:
-        verdict_str = "Substantial empirical evidence identified alongside notable perspective divergence and ongoing engineering debate."
-    else:
-        verdict_str = "Emerging evidence base with analytical uncertainty and active dispute across primary technical indicators."
-
-    verdict_data = [
-        [
-            Paragraph("EXECUTIVE VERDICT", verdict_title_style),
-            Paragraph(f"<b>EVIDENCE CONFIDENCE: {conf_score} / 100</b>", verdict_title_style),
-        ],
-        [
-            Paragraph(verdict_str, verdict_text_style),
-            Paragraph(
-                f"Heuristic grounded in institutional source authority, multi-perspective coverage, "
-                f"and claim verification against empirical literature.",
-                meta_style,
-            ),
-        ],
-    ]
-    verdict_table = Table(verdict_data, colWidths=[340, 180])
-    verdict_table.setStyle(TableStyle([
-        ('FONTNAME', (0,0), (-1,-1), font_regular),
-        ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#f0f9ff")),
-        ('BOX', (0,0), (-1,-1), 1, colors.HexColor("#bae6fd")),
-        ('VALIGN', (0,0), (-1,-1), 'TOP'),
-        ('TOPPADDING', (0,0), (-1,-1), 8),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 8),
-        ('LEFTPADDING', (0,0), (-1,-1), 10),
-        ('RIGHTPADDING', (0,0), (-1,-1), 10),
-    ]))
-    story.append(verdict_table)
-    story.append(Spacer(1, 10))
-
-    # 3. Main Report Content (Cleanly parsed without raw markdown markers)
+    # 2. Main Report Content (including GFM Markdown tables, lists, headings, blockquotes)
     report_text = result.report or "No report content generated."
     lines = report_text.split("\n")
-    
-    for raw_line in lines:
+
+    i = 0
+    has_references_section = False
+    while i < len(lines):
+        raw_line = lines[i]
         line = raw_line.strip()
+
         if not line:
             story.append(Spacer(1, 3))
+            i += 1
+            continue
+
+        # Markdown Table block
+        if line.startswith("|") and "|" in line[1:]:
+            table_lines = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                table_lines.append(lines[i].strip())
+                i += 1
+            tbl = _render_markdown_table(
+                table_lines,
+                body_style=table_body_style,
+                header_style=table_header_style,
+                font_regular=font_regular,
+                font_bold=font_bold,
+                font_mono=font_mono,
+            )
+            if tbl is not None:
+                story.append(Spacer(1, 4))
+                story.append(tbl)
+                story.append(Spacer(1, 6))
             continue
 
         if line.startswith("# "):
-            continue  # Skip document-level title already in header
+            i += 1
+            continue  # Skip duplicate paper title already rendered in header
 
         if line.startswith("## "):
             section_title = line[3:].strip()
+            if "reference" in section_title.lower() or "citation" in section_title.lower():
+                has_references_section = True
             story.append(Spacer(1, 6))
             story.append(Paragraph(f"<b>{_format_markdown_for_reportlab(section_title, mono_font=font_mono)}</b>", h1_style))
-            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#e2e8f0"), spaceAfter=6))
+            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceAfter=6))
+            i += 1
             continue
 
         if line.startswith("### "):
             sub_title = line[4:].strip()
             story.append(Paragraph(f"<b>{_format_markdown_for_reportlab(sub_title, mono_font=font_mono)}</b>", h2_style))
+            i += 1
             continue
 
-        if line.startswith("- ") or line.startswith("• "):
+        if line.startswith("#### "):
+            sub_sub_title = line[5:].strip()
+            story.append(Paragraph(f"<b>{_format_markdown_for_reportlab(sub_sub_title, mono_font=font_mono)}</b>", h3_style))
+            i += 1
+            continue
+
+        if line.startswith("> "):
+            quote_text = line[2:].strip()
+            story.append(Paragraph(_format_markdown_for_reportlab(quote_text, mono_font=font_mono), quote_style))
+            i += 1
+            continue
+
+        if line.startswith("- ") or line.startswith("• ") or line.startswith("* "):
             content = line[2:].strip()
             formatted = _format_markdown_for_reportlab(content, mono_font=font_mono)
             story.append(Paragraph(f"&bull;&nbsp; {formatted}", bullet_style))
+            i += 1
+            continue
+
+        # Numbered IEEE reference or ordered list item
+        num_match = re.match(r"^(\[\d+\]|\d+\.)\s+(.+)$", line)
+        if num_match:
+            prefix = _escape(num_match.group(1))
+            content = num_match.group(2).strip()
+            formatted = _format_markdown_for_reportlab(content, mono_font=font_mono)
+            style_choice = ref_style if has_references_section or prefix.startswith("[") else bullet_style
+            story.append(Paragraph(f"<b>{prefix}</b> {formatted}", style_choice))
+            i += 1
             continue
 
         # Regular analytical paragraph
         formatted = _format_markdown_for_reportlab(line, mono_font=font_mono)
         story.append(Paragraph(formatted, body_style))
+        i += 1
 
-    story.append(Spacer(1, 10))
-
-    # 4. Factual Claim Verification & Grounding Matrix Table
-    if result.claims:
-        story.append(Paragraph("<b>Factual Claim Verification & Grounding Matrix</b>", h1_style))
-        story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#e2e8f0"), spaceAfter=6))
-        
-        claim_rows = [
-            [
-                Paragraph("<b>Factual Claim</b>", h2_style),
-                Paragraph("<b>Support Status</b>", h2_style),
-                Paragraph("<b>Reasoning & Source Grounding</b>", h2_style),
-            ]
-        ]
-        for c in result.claims[:8]:
-            label = c.support_label
-            label_color = "#16a34a" if "strongly" in label.lower() or label == "Supported" else "#d97706" if "partially" in label.lower() else "#dc2626"
-            tier_info = f"Tier {c.authority_tier}" if getattr(c, "authority_tier", None) else ""
-            sources_summary = f"{tier_info} • {c.source_count} sources" if tier_info and c.source_count else (tier_info or (f"{c.source_count} sources" if c.source_count else "Indexed Literature"))
-            
-            clean_claim = _format_markdown_for_reportlab(c.claim, mono_font=font_mono)
-            clean_reason = _format_markdown_for_reportlab(c.reasoning, mono_font=font_mono)
-
-            claim_rows.append([
-                Paragraph(clean_claim, body_style),
-                Paragraph(f"<font color='{label_color}'><b>{_escape(label)}</b></font>", body_style),
-                Paragraph(f"{clean_reason} <i>({sources_summary})</i>", body_style),
-            ])
-
-        claim_table = Table(claim_rows, colWidths=[180, 110, 230])
-        claim_table.setStyle(TableStyle([
-            ('FONTNAME', (0,0), (-1,-1), font_regular),
-            ('FONTNAME', (0,0), (-1,0), font_bold),
-            ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#f8fafc")),
-            ('BOX', (0,0), (-1,-1), 0.5, colors.HexColor("#cbd5e1")),
-            ('INNERGRID', (0,0), (-1,-1), 0.5, colors.HexColor("#e2e8f0")),
-            ('VALIGN', (0,0), (-1,-1), 'TOP'),
-            ('TOPPADDING', (0,0), (-1,-1), 5),
-            ('BOTTOMPADDING', (0,0), (-1,-1), 5),
-            ('LEFTPADDING', (0,0), (-1,-1), 6),
-            ('RIGHTPADDING', (0,0), (-1,-1), 6),
-        ]))
-        story.append(claim_table)
-        story.append(Spacer(1, 10))
-
-    # 5. Where Evidence Disagrees (Empirical Contradictions & Divergences)
-    if result.contradictions:
-        story.append(Paragraph("<b>Empirical Contradictions & Divergent Perspectives</b>", h1_style))
-        story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#e2e8f0"), spaceAfter=6))
-        
-        for idx, contra in enumerate(result.contradictions):
-            clean_topic = _format_markdown_for_reportlab(contra.topic, mono_font=font_mono)
-            clean_a = _format_markdown_for_reportlab(contra.perspective_a, mono_font=font_mono)
-            clean_b = _format_markdown_for_reportlab(contra.perspective_b, mono_font=font_mono)
-            clean_res = _format_markdown_for_reportlab(contra.resolution, mono_font=font_mono)
-            dtype = getattr(contra, "divergence_type", "DIRECT_CONTRADICTION").replace("_", " ")
-            scope_diff = getattr(contra, "scope_difference", "")
-            scope_text = f" <i>(Scope: {scope_diff})</i>" if scope_diff else ""
-
-            contra_data = [
-                [
-                    Paragraph(f"<b>Issue {idx+1}: {clean_topic}</b> — <font color='#475569'>[{dtype}]</font>{scope_text}", h2_style),
-                    Paragraph("", h2_style),
-                ],
-                [
-                    Paragraph(f"<b>Perspective A:</b><br/>{clean_a}", callout_style),
-                    Paragraph(f"<b>Perspective B:</b><br/>{clean_b}", callout_style),
-                ],
-                [
-                    Paragraph(f"<b>Analytical Reconciliation:</b> {clean_res}", callout_style),
-                    Paragraph("", callout_style),
-                ],
-            ]
-            contra_table = Table(contra_data, colWidths=[260, 260])
-            contra_table.setStyle(TableStyle([
-                ('FONTNAME', (0,0), (-1,-1), font_regular),
-                ('SPAN', (0,0), (1,0)),
-                ('SPAN', (0,2), (1,2)),
-                ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#fefce8")),
-                ('BOX', (0,0), (-1,-1), 0.5, colors.HexColor("#fef08a")),
-                ('INNERGRID', (0,0), (-1,-1), 0.5, colors.HexColor("#fef08a")),
-                ('VALIGN', (0,0), (-1,-1), 'TOP'),
-                ('TOPPADDING', (0,0), (-1,-1), 5),
-                ('BOTTOMPADDING', (0,0), (-1,-1), 5),
-                ('LEFTPADDING', (0,0), (-1,-1), 6),
-                ('RIGHTPADDING', (0,0), (-1,-1), 6),
-            ]))
-            story.append(contra_table)
-            story.append(Spacer(1, 6))
-
+    # 3. Ensure complete IEEE Numbered References appendix if sources exist and weren't listed in full
+    if sources_list and not has_references_section:
         story.append(Spacer(1, 8))
+        story.append(Paragraph("<b>References</b>", h1_style))
+        story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceAfter=6))
 
-    # 6. Authoritative Citations & Source References
-    if result.accepted_sources:
-        story.append(Paragraph("<b>Source References & Academic Literature</b>", h1_style))
-        story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#e2e8f0"), spaceAfter=6))
-        
-        for idx, src in enumerate(result.accepted_sources[:15]):
-            url = src.get("url", "")
+        for idx, src in enumerate(sources_list[:20], start=1):
+            url = (src.get("url") or "").strip()
+            if not url:
+                continue
             title = _escape(src.get("title") or url)
-            domain = url.split("//")[-1].split("/")[0].replace("www.", "")
-            tier = src.get("tier", 3)
-            src_type = src.get("source_type", "web").replace("_", " ").title()
-            score = int(src.get("source_score", 0.7) * 100)
-            
-            ref_text = (
-                f"[{idx+1}] <b>{title}</b>. "
-                f"<i>{domain}</i> • <font color='#475569'>Tier {tier} ({src_type})</font>. "
-                f"<a href='{_escape(url)}' color='#2563eb'><u>Link</u></a> "
-                f"(Quality Signal: {score}%)"
-            )
-            story.append(Paragraph(ref_text, bullet_style))
+            domain = _escape(src.get("source_domain") or src.get("domain") or _extract_domain(url))
+            pub_date = (src.get("published_date") or "").strip()
+            date_part = f", {_escape(pub_date)}" if pub_date else ""
 
-    # Build the document using NumberedCanvas for permanent running footers
-    doc.build(story, canvasmaker=NumberedCanvas)
+            ref_text = (
+                f"<b>[{idx}]</b> \"{title},\" <i>{domain}</i>{date_part}. "
+                f"[Online]. Available: <a href='{_escape(url)}' color='#1d4ed8'><u>{_escape(url)}</u></a>"
+            )
+            story.append(Paragraph(ref_text, ref_style))
+
+    def _make_canvas(*args, **kwargs):
+        return NumberedCanvas(*args, paper_title=str(result.topic), **kwargs)
+
+    doc.build(story, canvasmaker=_make_canvas)
     return output_path
 
 
@@ -620,18 +612,18 @@ def generate_pdf(summary, insights, pros_cons, citations, output_path="research_
         ]
     )
 
-    report_lines = [f"## Executive Summary\n{summary}\n", "## Key Findings & Strategic Insights"]
+    report_lines = [f"## Abstract\n{summary}\n", "## I. Key Findings"]
     for i in (insights or []):
         report_lines.append(f"- {i}")
-    report_lines.append("\n## Multi-Perspective Evaluation\n### Strengths & Opportunities")
+    report_lines.append("\n## II. Comparative Perspectives\n### Advantages & Drivers")
     for p in pros_cons.get("pros", []):
         report_lines.append(f"- {p}")
-    report_lines.append("\n### Risks & Constraints")
+    report_lines.append("\n### Constraints & Risks")
     for c in pros_cons.get("cons", []):
         report_lines.append(f"- {c}")
 
     pseudo_result = PseudoResult(
-        topic="Research Report",
+        topic="Research Monograph",
         depth="STANDARD",
         session_id="legacy_export",
         report="\n".join(report_lines),
@@ -639,6 +631,6 @@ def generate_pdf(summary, insights, pros_cons, citations, output_path="research_
         claims=[],
         contradictions=[],
         confidence=None,
-        accepted_sources=[{"url": u, "title": u, "source_score": 0.8} for u in (citations or [])],
+        accepted_sources=[{"url": u, "title": u} for u in (citations or [])],
     )
     return generate_research_pdf(pseudo_result, output_path)

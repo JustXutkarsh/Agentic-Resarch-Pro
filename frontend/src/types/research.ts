@@ -131,6 +131,7 @@ export interface AcceptedSource {
   title?: string;
   url?: string;
   snippet?: string;
+  published_date?: string;
   domain?: string;
   source_domain?: string;
   source_score?: number;
